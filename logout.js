@@ -2,7 +2,8 @@
 (function () {
   var btn = document.getElementById("btn-logout");
   if (!btn) return;
-  var demo = {}, device = null;
+  var demo = JSON.parse(localStorage.getItem("crosspost96-demo") || "{}") || {};
+var device = JSON.parse(localStorage.getItem("crosspost96-device96") || "null") || {};
   try { demo = JSON.parse(localStorage.getItem("crosspost96-demo") || "{}"); } catch (e) {}
   try { device = JSON.parse(localStorage.getItem("crosspost96-device96") || "null"); } catch (e) {}
   var params = new URLSearchParams(window.location.search);
