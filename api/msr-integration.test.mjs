@@ -4,7 +4,7 @@ import {createClient,PRODUCT} from "./client.mjs";
 import {ALLOWED_ACTIONS} from "./msr-integration.mjs";
 const action=ALLOWED_ACTIONS[0],target="opaque-id-123",username="test.user";
 const input={action,target,gateToken:"synthetic-proof"};
-const ok=body=>({ok:true,json:async()=>body});
+const ok=body=>Response.json(body);
 const response=b=>({approved:true,app:PRODUCT.id,action:b.action,digest:b.digest,approver:username,deviceBound:true,expires_in:120,approval_token:"synthetic-token"});
 test("bound app approval; descriptor is not a mutation",async()=>{
  const c=createClient({username,fetchImpl:async(url,o)=>{
@@ -38,4 +38,28 @@ test("sealed validation refuses extra fields before transmission",async()=>{
  const c=createClient({username,fetchImpl:async(url,o)=>{calls++;assert.equal(url,"https://msr4096.com/api96/sealed/validate");assert.deepEqual(JSON.parse(o.body),{product:PRODUCT.id,envelope:env});return ok({ok:true,product:PRODUCT.id,stored:false,decryptableByServer:false});}});
  await assert.rejects(c.msr.validateServerEnvelope({...env,plaintext:"forbidden"}));
  assert.equal(calls,0);assert.equal((await c.msr.validateServerEnvelope(env)).stored,false);assert.equal(calls,1);
+});
+
+test("network request is bounded and expects actual JSON",async()=>{
+ const c=createClient({username,fetchImpl:async(_,o)=>{
+  assert.ok(o.signal instanceof AbortSignal);
+  assert.equal(o.signal.aborted,false);
+  return Response.json(response(JSON.parse(o.body)));
+ }});
+ assert.equal((await c.msr.requestApproval(input)).approved,true);
+ for(const body of [new Response("<html>error</html>",{headers:{"content-type":"text/html"}}),
+                    new Response(new Uint8Array([0xc3,0x28]),{headers:{"content-type":"application/json"}}),
+                    new Response("{broken",{headers:{"content-type":"application/json"}}),
+                    Response.json([])]){
+  const c=createClient({username,fetchImpl:async()=>body});
+  await assert.rejects(c.msr.requestApproval(input));
+ }
+});
+test("oversized streamed JSON cancels without buffering unbounded data",async()=>{
+ let cancelled=false,pulls=0;
+ const stream=new ReadableStream({pull(controller){pulls++;controller.enqueue(new Uint8Array(8192));},cancel(){cancelled=true;}});
+ const body=new Response(stream,{headers:{"content-type":"application/json"}});
+ const c=createClient({username,fetchImpl:async()=>body});
+ await assert.rejects(c.msr.requestApproval(input));
+ assert.equal(cancelled,true);assert.ok(pulls<=4);
 });

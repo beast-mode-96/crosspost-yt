@@ -11,11 +11,32 @@ export function createMsrIntegration({username, fetchImpl=(...a)=>fetch(...a)}={
   if(typeof username!=="string" || !USER.test(username)) throw new Error("bad_username");
   async function post(path,body) {
     const response=await fetchImpl(BASE+path,{method:"POST",redirect:"error",cache:"no-store",
-      credentials:"omit",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-    if(!response?.ok) throw new Error("MSR refused");
-    const data=await response.json();
-    if(!data || typeof data!=="object" || Array.isArray(data)) throw new Error("MSR refused");
-    return data;
+      credentials:"omit",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),
+      signal:AbortSignal.timeout(10000)});
+    const limit=16384;
+    if(!response?.ok || !response.body ||
+      (response.headers.get("Content-Type")||"").split(";")[0].trim().toLowerCase()!=="application/json" ||
+      Number(response.headers.get("Content-Length")||0)>limit) {
+      // Never wait on cancellation of a potentially hostile response.
+      void response?.body?.cancel().catch(()=>{});
+      throw new Error("MSR refused");
+    }
+    const reader=response.body.getReader();
+    const bytes=new Uint8Array(limit);let count=0;
+    try{
+      for(;;){
+        const {done,value}=await reader.read();
+        if(done)break;
+        if(!(value instanceof Uint8Array)||value.byteLength>limit-count)throw new Error("MSR refused");
+        bytes.set(value,count);count+=value.byteLength;
+      }
+      const data=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(0,count)));
+      if(!data || typeof data!=="object" || Array.isArray(data))throw new Error("MSR refused");
+      return data;
+    }catch{
+      void reader.cancel().catch(()=>{});
+      throw new Error("MSR refused");
+    }finally{reader.releaseLock();}
   }
   async function binding({action,target}={}) {
     if(!ALLOWED_ACTIONS.includes(action) || typeof target!=="string" || !REF.test(target)) throw new Error("Invalid approval binding");
